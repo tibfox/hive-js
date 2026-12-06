@@ -35,6 +35,7 @@ const hiveBroadcast = {};
 hiveBroadcast.send = function hiveBroadcast$send(tx, privKeys, callback) {
   let trxId
   const resultP = hiveBroadcast._prepareTransaction(tx)
+    .then((transaction) => hiveBroadcast._registerPqKeys(transaction, privKeys))
     .then((transaction) => {
       if (config.get("address_prefix") === "TST") {
         transaction.operations = JSON.parse(JSON.stringify(transaction.operations).replace(/ HIVE/g, ' TESTS'))
@@ -64,6 +65,23 @@ hiveBroadcast.send = function hiveBroadcast$send(tx, privKeys, callback) {
     });
 
   resultP.nodeify(callback || noop);
+};
+
+/**
+ * A post-quantum key carries its public key in the first transaction it signs (a key registration, part of what is
+ * signed). Asks the node which of the post-quantum keys in privKeys it knows, and registers the others.
+ */
+hiveBroadcast._registerPqKeys = function hiveBroadcast$_registerPqKeys(transaction, privKeys) {
+  const pqKeys = Object.keys(privKeys || {}).map(k => privKeys[k]).filter(k => hiveAuth.pq.PqPrivateKey.isPqPrivateKey(k));
+  if (!pqKeys.length)
+    return Promise.resolve(transaction);
+  const already = hiveAuth.pq.registeredKeys(transaction.extensions);
+  const commitments = pqKeys.map(k => hiveAuth.pqToPublic(k));
+  return hiveApi.findPqPublicKeysAsync(commitments, false).then((found) => {
+    const known = (found && found.keys || []).map(k => k.commitment);
+    const missing = pqKeys.filter((k, i) => known.indexOf(commitments[i]) < 0 && already.indexOf(commitments[i]) < 0);
+    return missing.length ? hiveAuth.registerPqKeys(transaction, missing) : transaction;
+  });
 };
 
 hiveBroadcast._prepareTransaction = function hiveBroadcast$_prepareTransaction(tx) {

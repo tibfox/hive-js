@@ -49,6 +49,8 @@ const {
 } = types
 
 const future_extensions = types.void
+// transaction extensions: post-quantum signer list, signatures and key registrations (see ../../pq)
+const transaction_extensions = require('../../pq').transactionExtensionsType
 const hardfork_version_vote = types.void
 const version = types.void
 const required_automated_actions = types.void
@@ -162,7 +164,7 @@ let signed_transaction = new Serializer(
     ref_block_prefix: uint32,
     expiration: time_point_sec,
     operations: array(operation),
-    extensions: set(future_extensions),
+    extensions: transaction_extensions,
     signatures: array(bytes(65))
 }
 );
@@ -1055,7 +1057,7 @@ let transaction = new Serializer(
     ref_block_prefix: uint32,
     expiration: time_point_sec,
     operations: array(operation),
-    extensions: set(future_extensions)
+    extensions: transaction_extensions
 }
 );
 

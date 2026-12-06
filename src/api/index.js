@@ -43,7 +43,9 @@ class Hive extends EventEmitter {
                 return this.send(method.api, {
                     method: method.method,
                     paramsCondenserApi: methodParams.map(param => options[param]),
-                    params
+                    params,
+                    // condenser_api has no equivalent: always call the method's own API
+                    keepApi: !!method.keep_api
                 }, callback);
             };
 
