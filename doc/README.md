@@ -2360,7 +2360,7 @@ hive.memo.encodePq(senderMemoKey, recipientMlkemPublicKey, '#secret');
 hive.memo.decode(keys.memo, memo);
 ```
 A memo to a post-quantum memo key uses ML-KEM-768 and has the same layout as other memos (old wallets show it
-unchanged). It holds about 280 bytes of text, since memos are limited to 2,048 characters. A sender with a
+unchanged). It holds about 285 bytes of text, since memos are limited to 2,048 characters. A sender with a
 post-quantum memo key writes classic memos to accounts without one, with a secp256k1 companion key derived from its seed.
 
 ### API

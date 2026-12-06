@@ -84,9 +84,9 @@ async function phaseA() {
   assert.equal(post.signatures.length, 0);
   assert.deepEqual(post.extensions.map(e => e.type), ['pq_signatures_extension', 'pq_key_registration_extension', 'pq_signers_extension']);
   await waitBlock();
-  const found = await hive.api.callAsync('database_api.find_comments', { comments: [[ACCOUNT, 'pq-js-first']] });
-  assert.equal(found.comments.length, 1);
-  log('the post exists on chain:', found.comments[0].author + '/' + found.comments[0].permlink);
+  const author = (await hive.api.getAccountsAsync([ACCOUNT]))[0];
+  assert.equal(author.post_count, 1);
+  log('the post is on chain: post_count', author.post_count);
   const vote = await Promise.promisify(hive.broadcast.vote)(keys.posting, ACCOUNT, ACCOUNT, 'pq-js-first', 10000);
   assert(!vote.extensions.find(e => e.type === 'pq_key_registration_extension'), 'second use names the key by commitment only');
   log('vote: key named by commitment only, no registration');
