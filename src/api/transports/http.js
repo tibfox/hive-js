@@ -61,7 +61,7 @@ export function jsonRpc(uri, {method, id, params, fetchMethod=fetch}) {
 export default class HttpTransport extends Transport {
   send(api, data, callback) {
     let params = data.params
-    if ((config.get('useAppbaseApi') || this.options.useAppbaseApi) && api !== 'transaction_status_api') {
+    if ((config.get('useAppbaseApi') || this.options.useAppbaseApi) && api !== 'transaction_status_api' && !data.keepApi) {
       api = 'condenser_api';
     }
     if (api === 'condenser_api') {

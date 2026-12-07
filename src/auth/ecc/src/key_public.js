@@ -25,10 +25,24 @@ class PublicKey {
             "000000000000000000000000000000000000000000000000000000000000000000"
         )
             return new PublicKey(null);
+        // post-quantum key commitment (0x10 signing key, 0x20 memo key): 33 bytes in an ordinary key slot,
+        // tag || sha256(tag || public key); not a curve point, see ../../pq
+        if (buffer.length === 33 && (buffer[0] === 0x10 || buffer[0] === 0x20)) {
+            const key = new PublicKey(null);
+            key.commitment = new Buffer(buffer);
+            return key;
+        }
         return new PublicKey(ecurve.Point.decodeFrom(secp256k1, buffer));
     }
 
+    /** true for a post-quantum key commitment */
+    isPq() {
+        return !!this.commitment;
+    }
+
     toBuffer(compressed = this.Q ? this.Q.compressed : null) {
+        if (this.commitment)
+            return new Buffer(this.commitment);
         if (this.Q === null)
             return Buffer.from(
                 "000000000000000000000000000000000000000000000000000000000000000000",

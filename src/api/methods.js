@@ -236,6 +236,18 @@ export default [
       "params": ["account", "signers"]
     },
     {
+      "api": "database_api",
+      "method": "verify_signatures",
+      "params": ["hash", "signatures", "pq_signatures", "required_owner", "required_active", "required_posting", "required_witness", "required_other"],
+      "keep_api": true
+    },
+    {
+      "api": "database_api",
+      "method": "find_pq_public_keys",
+      "params": ["keys", "include_public_keys"],
+      "keep_api": true
+    },
+    {
       "api": "condenser_api",
       "method": "get_active_votes",
       "params": ["author", "permlink"]

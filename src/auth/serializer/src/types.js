@@ -1115,7 +1115,7 @@ Types.public_key = {
     toPublic(object){
         if (object.resolve !== undefined) { object = object.resolve; }
         return object == null ? object :
-            object.Q ? object : PublicKey.fromStringOrThrow(object)
+            (object.Q || object.commitment) ? object : PublicKey.fromStringOrThrow(object)
     },
     fromByteBuffer(b){
         return fp.public_key(b);
@@ -1127,7 +1127,7 @@ Types.public_key = {
     },
     fromObject(object){
         v.required(object);
-        if (object.Q) { return object; }
+        if (object.Q || object.commitment) { return object; }
         return Types.public_key.toPublic(object);
     },
     toObject(object, debug = {}){

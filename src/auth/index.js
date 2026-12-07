@@ -8,7 +8,8 @@ var bigi = require('bigi'),
 	Signature = require('./ecc/src/signature'),
 	KeyPrivate = require('./ecc/src/key_private'),
 	PublicKey = require('./ecc/src/key_public'),
-  hash = require('./ecc/src/hash');
+  hash = require('./ecc/src/hash'),
+	pq = require('./pq');
 
 var Auth = {};
 var transaction = operations.transaction;
@@ -102,10 +103,84 @@ Auth.isPubkey = function (pubkey, address_prefix) {
 	return PublicKey.fromString(pubkey, address_prefix) != null
 };
 
+/**
+	Signs sha256(msg) with a key: a secp256k1 WIF gives the usual 65-byte compact signature (hex), a post-quantum
+	key (PQMLDSA44_...) a post-quantum message signature with its public key (hex). database_api.verify_signatures
+	takes the first in `signatures`, the second in `pq_signatures`.
+*/
 Auth.signMessage = function (msg, privWif) {
+	if (pq.PqPrivateKey.isPqPrivateKey(privWif))
+		return pq.signMessageDigest(hash.sha256(msg), privWif, true);
 	return Signature.sign(msg, privWif).toHex();
 };
 
+/**
+	Checks locally that signature (as signMessage makes it) over msg is by publicKey ("STM..."): the key recovered from
+	a secp256k1 signature, the signer of a post-quantum one. Whether that key may act for an account is for the node
+	to say (database_api.verify_signatures, see hive.api.verifySignatures).
+*/
+Auth.verifyMessage = function (msg, signature, publicKey) {
+	var digest = hash.sha256(msg);
+	var expected = PublicKey.fromStringOrThrow(publicKey.toString()).toString();
+	if (signature.length === 130) {
+		return Signature.fromHex(signature).recoverPublicKey(digest).toString() === expected;
+	}
+	try {
+		return pq.verifyMessageDigest(digest, signature).toString() === expected;
+	} catch (e) {
+		return false;
+	}
+};
+
+/** true for a post-quantum private key (signing PQMLDSA44_... or memo PQMLKEM768_...) */
+Auth.isPqPrivateKey = function (key) {
+	return pq.PqPrivateKey.isPqPrivateKey(key) || pq.PqMemoPrivateKey.isPqMemoPrivateKey(key);
+};
+
+/**
+	Post-quantum keys for the given roles derived from the master password, like getPrivateKeys: for each role the
+	private key (PQMLDSA44_..., for memo PQMLKEM768_...) and `<role>Pubkey`, the commitment to put into the authority
+	(or memo_key). They are independent of the secp256k1 role keys.
+*/
+Auth.getPqPrivateKeys = function (name, password, roles = ['owner', 'active', 'posting', 'memo']) {
+	var privKeys = {};
+	roles.forEach(function (role) {
+		var key = role === 'memo' ? pq.PqMemoPrivateKey.fromLogin(name, password) : pq.PqPrivateKey.fromLogin(name, password, role);
+		privKeys[role] = key.toString();
+		privKeys[role + 'Pubkey'] = key.toPublicKey().toString();
+	});
+	return privKeys;
+};
+
+/** the commitment ("STM...") of a post-quantum private key, or the public key of a WIF */
+Auth.pqToPublic = function (key) {
+	if (pq.PqMemoPrivateKey.isPqMemoPrivateKey(key))
+		return pq.PqMemoPrivateKey.from(key).toPublicKey().toString();
+	return pq.PqPrivateKey.from(key).toPublicKey().toString();
+};
+
+/**
+	Adds the public keys of the given post-quantum keys (signing or memo) to trx's key registrations. A signing key's
+	first transaction has to carry it; hive.broadcast.send does this by itself for keys the chain does not know.
+*/
+Auth.registerPqKeys = function (trx, keys) {
+	var extensions = trx.extensions || [];
+	[].concat(keys).forEach(function (k) { extensions = pq.addKeyRegistration(extensions, k); });
+	return Object.assign(trx, { extensions: extensions });
+};
+
+/** sha256( chain id || transaction without post-quantum signer list and signatures ): what every key signs */
+Auth.transactionSigDigest = function (trx) {
+	var cid = new Buffer(config.get('chain_id'), 'hex');
+	var unsigned = Object.assign({}, trx, { extensions: pq.extensionsWithoutSigningData(trx.extensions) });
+	return hash.sha256(Buffer.concat([cid, transaction.toBuffer(unsigned)]));
+};
+
+/**
+	Signs trx with the given keys: secp256k1 WIFs as before (signatures), post-quantum keys (PQMLDSA44_...) into the
+	signer list and signatures extensions. Both sign the same digest, which leaves those two extensions out, so keys
+	of either kind can sign in any order and a transaction with only secp256k1 keys is exactly as before.
+*/
 Auth.signTransaction = function (trx, keys) {
 	var signatures = [];
 	if (trx.signatures) {
@@ -113,14 +188,23 @@ Auth.signTransaction = function (trx, keys) {
 	}
 
 	var cid = new Buffer(config.get('chain_id'), 'hex');
-	var buf = transaction.toBuffer(trx);
+	var unsigned = Object.assign({}, trx, { extensions: pq.extensionsWithoutSigningData(trx.extensions) });
+	var buf = transaction.toBuffer(unsigned);
+	var digest = hash.sha256(Buffer.concat([cid, buf]));
+	var extensions = trx.extensions || [];
 
 	for (var key in keys) {
+		if (pq.PqPrivateKey.isPqPrivateKey(keys[key])) {
+			extensions = pq.addSignature(extensions, digest, keys[key]);
+			continue;
+		}
 		var sig = Signature.signBuffer(Buffer.concat([cid, buf]), keys[key]);
 		signatures.push(sig.toBuffer())
 	}
 
-	return signed_transaction.toObject(Object.assign(trx, { signatures: signatures }))
+	return signed_transaction.toObject(Object.assign(trx, { signatures: signatures, extensions: extensions }))
 };
+
+Auth.pq = pq;
 
 module.exports = Auth;

@@ -21,6 +21,7 @@
 - [Broadcast API](#broadcast-api)
 - [Broadcast](#broadcast)
 - [Auth](#auth)
+    - [Post-quantum keys (prototype)](#post-quantum-keys-prototype)
 - [Formatter](#formatter)
 - [Utils](#utils)
 - [Tutorials](#tutorials)
@@ -2294,6 +2295,83 @@ hive.auth.signTransaction(trx, keys);
 ```js
 hive.auth.signMessage(message, privateKey)
 ```
+
+### Verify a message (locally)
+```js
+hive.auth.verifyMessage(message, signature, publicKey) // true if signature is by publicKey
+```
+Whether that key may act for an account is for the node to say, see [Post-quantum keys](#post-quantum-keys-prototype).
+
+## Post-quantum keys (prototype)
+
+PROTOTYPE for the Hive post-quantum signatures proposal: it needs a hived node with that hardfork (today only the
+prototype's testnet). Everything that worked before works the same; post-quantum keys are simply accepted wherever a
+key is.
+
+- **Signing keys** are ML-DSA-44 (FIPS 204), **memo keys** ML-KEM-768 (FIPS 203). A private key is a 32-byte seed,
+  written `PQMLDSA44_<hex>` (signing) or `PQMLKEM768_<hex>` (memo), the same text cli_wallet prints and imports.
+- On chain a key is a 33-byte **commitment** in an ordinary key slot: `tag || sha256(tag || public key)`, tag `0x10`
+  for signing keys and `0x20` for memo keys. As text it looks like any key (`STM...`), so it goes into authorities and
+  `memo_key` like any key, also with today's nodes.
+- The public key itself goes on chain once, in a **key registration** in the first transaction the key signs (a memo
+  key: in the transaction that makes it the memo key). `hive.broadcast` does that by itself.
+
+```js
+// keys from the master password (independent of the secp256k1 role keys), or the "twin" of an existing WIF
+const keys = hive.auth.getPqPrivateKeys('alice', password, ['owner', 'active', 'posting', 'memo']);
+// keys.posting = 'PQMLDSA44_...', keys.postingPubkey = 'STM...' (commitment), keys.memo = 'PQMLKEM768_...'
+const twin = hive.auth.pq.PqPrivateKey.fromTwin(wif).toString();
+hive.auth.pqToPublic(keys.posting); // the commitment
+
+// put them into the account like any key (account_update / account_update2 with the active or owner key);
+// for the memo key also register its public key in the same transaction:
+const tx = { extensions: [], operations: [['account_update', { account: 'alice', memo_key: keys.memoPubkey, json_metadata: '' }]] };
+hive.auth.registerPqKeys(tx, [keys.memo]);
+hive.broadcast.send(tx, { active: activeWif }, callback);
+
+// from then on, post-quantum keys sign like WIFs: every broadcast function takes them
+hive.broadcast.vote(keys.posting, 'alice', 'bob', 'a-post', 10000, callback);
+hive.broadcast.send(tx, { active: keys.active }, callback);
+// hybrid authorities: give both, they sign the same digest
+hive.broadcast.send(tx, { active: activeWif, pq: keys.active }, callback);
+```
+
+`hive.auth.signTransaction(trx, keys)` puts post-quantum signatures into the transaction's `pq_signers_extension` and
+`pq_signatures_extension`. Every key, secp256k1 or post-quantum, signs
+`sha256(chain_id || transaction without those two extensions)` (`hive.auth.transactionSigDigest(trx)`). A transaction
+without post-quantum keys is byte for byte what it was before.
+
+### Messages ("log in with Hive")
+```js
+const signature = hive.auth.signMessage(message, keys.posting); // hex; carries the public key
+hive.auth.verifyMessage(message, signature, keys.postingPubkey); // local check of the signer
+// on the node: does it satisfy alice's posting authority? (secp256k1 signatures go into the second argument)
+hive.api.verifySignatures(sha256hex(message), [], [signature], [], [], ['alice'], [], [], callback); // { valid: true }
+```
+Message, transaction and block signatures use different FIPS 204 context strings, so none passes for another.
+
+### Memos
+```js
+// to any account, whatever memo keys both sides have:
+hive.memo.encodeForAccount(hive.api, senderMemoKey, 'alice', '#secret').then(memo => ...);
+// with the recipient's ML-KEM public key at hand (database_api.find_pq_public_keys with include_public_keys):
+hive.memo.encodePq(senderMemoKey, recipientMlkemPublicKey, '#secret');
+// decode as before, with the recipient's PQMLKEM768_ key or the sender's memo key:
+hive.memo.decode(keys.memo, memo);
+```
+A memo to a post-quantum memo key uses ML-KEM-768 and has the same layout as other memos (old wallets show it
+unchanged). It holds about 285 bytes of text, since memos are limited to 2,048 characters. A sender with a
+post-quantum memo key writes classic memos to accounts without one, with a secp256k1 companion key derived from its seed.
+
+### API
+```js
+hive.api.findPqPublicKeys(commitments, includePublicKeys, callback); // which keys the chain knows (and the keys)
+hive.api.verifySignatures(hash, signatures, pqSignatures, requiredOwner, requiredActive, requiredPosting, requiredWitness, requiredOther, callback);
+```
+
+The ML-DSA and ML-KEM code is `@noble/post-quantum` (audited, MIT), bundled into `src/auth/pq/vendor/noble-pq.js` by
+`scripts/build-pq-vendor.sh` so it runs with this library's Babel 6 / webpack 1 toolchain, in browsers and in Node.js 18
+and later.
 
 # Formatter
 
